@@ -32,8 +32,10 @@ come back on their own.
 | Leave Claude with `/exit`, Ctrl+C twice or Ctrl+D | It stays closed |
 | Close Warp before sending a first message | A new, empty Claude opens |
 
-These launch options are kept: `--dangerously-skip-permissions`,
-`--allow-dangerously-skip-permissions`, `--model`, `--permission-mode` and `--effort`.
+Launch options are kept too, including the model, permission mode, and anything that limits
+Claude, such as `--disallowedTools`, `--tools` or `--settings`. If a session used an option
+this setup doesn't know, it comes back without `--dangerously-skip-permissions` and other
+options that loosen permissions, and Claude asks as usual.
 
 ## Limits
 

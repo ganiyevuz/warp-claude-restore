@@ -21,8 +21,36 @@ from pathlib import Path
 STATE = Path.home() / ".claude" / "warp-restore"
 # Exits the person chose. Anything else (Warp closing, a crash) keeps the record.
 CHOSEN_EXITS = {"prompt_input_exit", "logout"}
-SWITCHES = {"--dangerously-skip-permissions", "--allow-dangerously-skip-permissions"}
-VALUED = {"--model", "--permission-mode", "--effort"}
+# Launch options to repeat on resume, by how many values they take. Options that
+# restrict a session matter most: losing one would bring it back with more access.
+SWITCHES = {
+    "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
+    "--restricted", "--safe-mode", "--bare", "--strict-mcp-config",
+    "--disable-slash-commands", "--chrome", "--no-chrome",
+}
+VALUED = {
+    "--model", "--effort", "--permission-mode", "--permission-prompts", "--settings",
+    "--setting-sources", "--agent", "--agents", "--system-prompt",
+    "--append-system-prompt", "--plugin-dir", "--plugin-url",
+}
+VARIADIC = {
+    "--allowedTools", "--allowed-tools", "--disallowedTools", "--disallowed-tools",
+    "--tools", "--mcp-config", "--add-dir",
+}
+# Known options that are left out on purpose: they don't limit what Claude may do.
+DROPPED = {
+    "-c", "--continue", "-r", "--resume", "--fork-session", "--session-id", "--from-pr",
+    "--teleport", "-n", "--name", "-w", "--worktree", "--tmux", "--verbose", "-d",
+    "--debug", "--debug-file", "--ide", "--brief", "--ax-screen-reader", "--betas",
+    "--prompt-suggestions", "--remote-control", "--allow-account-switch",
+    "--fallback-model", "--autocompact",
+}
+# Given up when an option is not recognised, since it may have been a restriction.
+LOOSENING = {
+    "--dangerously-skip-permissions", "--allow-dangerously-skip-permissions",
+    "--allowedTools", "--allowed-tools",
+}
+LOOSE_MODES = {"bypassPermissions", "acceptEdits", "auto"}
 
 
 def ps(pid, field):
@@ -46,18 +74,27 @@ def argv(pid):
 
 
 def kept_flags(args):
-    kept, i = [], 0
-    while i < len(args):
-        name, eq, _ = args[i].partition("=")
-        if args[i] == "--":
-            break
-        if args[i] in SWITCHES or (name in VALUED and eq):
-            kept.append(args[i])
-        elif args[i] in VALUED and i + 1 < len(args):
-            kept += args[i:i + 2]
-            i += 1
+    groups, unknown, i = [], False, 0  # groups: [option, value, ...] as typed
+    while i < len(args) and args[i] != "--":
+        arg = args[i]
+        name, eq, value = arg.partition("=")
         i += 1
-    return kept
+        if name in SWITCHES | VALUED | VARIADIC:
+            group = [name, value] if eq else [name]
+            if not eq and name in VALUED:
+                group += args[i:i + 1]
+                i += 1
+            elif not eq and name in VARIADIC:
+                while i < len(args) and not args[i].startswith("-"):
+                    group.append(args[i])
+                    i += 1
+            groups.append(group)
+        elif arg.startswith("-") and name not in DROPPED:
+            unknown = True
+    if unknown:
+        groups = [g for g in groups if g[0] not in LOOSENING
+                  and not (g[0] == "--permission-mode" and g[-1] in LOOSE_MODES)]
+    return [part for group in groups for part in group]
 
 
 def claude_pid():
@@ -91,6 +128,7 @@ def start(path, event, pid):
     }
     STATE.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(f".{os.getpid()}.tmp")
+    tmp.touch(mode=0o600)  # options can hold inline settings
     tmp.write_text(json.dumps(record, indent=1))
     tmp.replace(path)
 
